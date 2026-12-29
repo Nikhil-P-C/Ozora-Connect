@@ -1,6 +1,7 @@
 // screens/Screens.h - the three screens: radar (find), link (ring / talk) and settings.
 #pragma once
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include "ConnectApp.h"
 
@@ -23,6 +24,23 @@ protected:
     Gui gui;
 };
 
+class DeviceScreen : public Screen {
+public:
+    DeviceScreen(ConnectApp& a, int index, Contact c);      // index < 0: not saved yet
+    void onEnter() override;
+    void onExit() override;
+    bool handleEvents(SDL_Event& e) override;
+private:
+    void draw() override;
+    void click(UiId id) override;
+    void back() override { app.popState(); }
+    void save();
+    size_t length() const;
+    int m_index;
+    Contact m_contact;
+    std::string m_text;
+};
+
 class RadarState : public Screen {
 public:
     using Screen::Screen;
@@ -30,7 +48,10 @@ private:
     void draw() override;
     void click(UiId id) override;
     void back() override { SDL_MinimizeWindow(app.window()); }
+    struct Row { Peer peer; int contact = -1; bool nearby = false; std::string title; };
+    void buildRows();
     std::vector<Peer> m_peers;
+    std::vector<Row> m_rows;
     ScrollView m_scroll;
 };
 
@@ -47,6 +68,42 @@ private:
     float m_mic = 0, m_spk = 0;
     std::vector<float> m_wave = std::vector<float>(72, 0.0f);
     float m_waveT = 0;
+};
+
+// Full-screen picture, tap or back to close. Decodes its own texture and owns it.
+struct ImageViewer : fw::State {
+    ImageViewer(ConnectApp& a, std::vector<uint8_t> jpeg) : app(a), bytes(std::move(jpeg)) {}
+    ~ImageViewer() override { if (tex) SDL_DestroyTexture(tex); }
+    void onEnter() override;
+    void render(SDL_Renderer*) override;
+    bool handleEvents(SDL_Event& e) override;
+    ConnectApp& app;
+    std::vector<uint8_t> bytes;
+    SDL_Texture* tex = nullptr;
+    int w = 0, h = 0;
+};
+
+// Text and picture chat with the linked phone. Works whenever two phones are linked, call or no call.
+class ChatScreen : public Screen {
+public:
+    using Screen::Screen;
+    ~ChatScreen() override;
+    void onEnter() override { app.chatOpen = true; app.chatUnread = 0; SDL_StartTextInput(app.window()); }
+    void onExit() override { app.chatOpen = false; SDL_StopTextInput(app.window()); }
+    bool handleEvents(SDL_Event& e) override;
+private:
+    void draw() override;
+    void click(UiId id) override;
+    void back() override { app.popState(); }
+    void send();
+    void retry(const oz::ChatItem& item);
+    SDL_Texture* textureFor(const oz::ChatItem& item);
+    static uint64_t keyFor(const oz::ChatItem& item) { return (uint64_t(item.kind) << 40) | (uint64_t(item.mine) << 32) | item.id; }
+    std::string m_text;
+    ScrollView m_scroll;
+    std::unordered_map<uint64_t, SDL_Texture*> m_textures;
+    std::unordered_map<uint64_t, std::pair<int, int>> m_textureSize;
+    size_t m_lastCount = 0;
 };
 
 class SettingsState : public Screen {

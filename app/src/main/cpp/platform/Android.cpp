@@ -5,6 +5,7 @@
 #include <mutex>
 #include "core/Util.h"
 #include "link/Link.h"
+#include "net/Session.h"
 #include "platform/Platform.h"
 
 namespace om {
@@ -14,6 +15,9 @@ std::mutex g_mutex;                      // Java callbacks arrive on the Android
 LinkState g_state;
 std::vector<Peer> g_peers;
 std::string g_self = "OZORA PHONE";
+
+std::mutex g_sessionMutex;               // guards the session pointer only; Session has its own internal locking
+oz::Session* g_session = nullptr;
 
 // Calls `void name(sig)` on the activity from any thread.
 template <typename... A> void javaCall(const char* name, const char* sig, A... args) {
@@ -25,19 +29,6 @@ template <typename... A> void javaCall(const char* name, const char* sig, A... a
     if (m) env->CallVoidMethod(act, m, args...);
     if (env->ExceptionCheck()) env->ExceptionClear();
     env->DeleteLocalRef(cls); env->DeleteLocalRef(act);
-}
-void javaString(const char* name, const std::string& s) {
-    JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
-    if (!env) return;
-    // NewStringUTF wants "modified UTF-8": replace 4-byte characters (emoji in a device name) to stay valid
-    std::string safe;
-    for (size_t i = 0; i < s.size(); i = utf8Next(s, i)) {
-        if (static_cast<unsigned char>(s[i]) >= 0xF0) safe += '?';
-        else safe += s.substr(i, utf8Next(s, i) - i);
-    }
-    jstring j = env->NewStringUTF(safe.c_str());
-    javaCall(name, "(Ljava/lang/String;)V", j);
-    env->DeleteLocalRef(j);
 }
 std::string fromJava(JNIEnv* env, jstring s) {          // UTF-16 -> real UTF-8
     std::string out;
@@ -56,9 +47,13 @@ std::string fromJava(JNIEnv* env, jstring s) {          // UTF-16 -> real UTF-8
 class WifiDirectLink : public Link {
 public:
     void scan() override { javaCall("p2pScan", "()V"); }
-    void connect(const std::string& id) override {
+    void connect(const std::string& id, bool preferRange) override {
         { std::lock_guard<std::mutex> l(g_mutex); g_state.connecting = true; g_state.error.clear(); }
-        javaString("p2pConnect", id);
+        JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+        if (!env) return;
+        jstring j = env->NewStringUTF(id.c_str());          // a MAC address: plain ASCII
+        javaCall("p2pConnect", "(Ljava/lang/String;Z)V", j, static_cast<jboolean>(preferRange));
+        env->DeleteLocalRef(j);
     }
     void disconnect() override { javaCall("p2pDisconnect", "()V"); }
     void fixPermissions() override { javaCall("askPermissions", "()V"); }
@@ -78,17 +73,20 @@ public:
 std::unique_ptr<Link> makeLink(const std::string&) { return std::make_unique<WifiDirectLink>(); }
 
 namespace platform {
-void onCallState(oz::Call state, const std::string& peer) {
+void onCallState(oz::Call state, const std::string& peer) {   // peer: saved name or radio name
     JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
     if (!env) return;
     std::string safe;
-    for (char ch : peer) safe += (static_cast<unsigned char>(ch) < 0x80 ? ch : '?');
+    for (size_t i = 0; i < peer.size(); i = utf8Next(peer, i))       // NewStringUTF rejects 4-byte characters
+        safe += static_cast<unsigned char>(peer[i]) >= 0xF0 ? std::string("?") : peer.substr(i, utf8Next(peer, i) - i);
     jstring j = env->NewStringUTF(safe.c_str());
     javaCall("onCallState", "(ILjava/lang/String;)V", static_cast<jint>(state), j);
     env->DeleteLocalRef(j);
 }
 void onLink(bool connected) { javaCall("onLink", "(Z)V", static_cast<jboolean>(connected)); }
 void setSpeaker(bool on) { javaCall("setSpeaker", "(Z)V", static_cast<jboolean>(on)); }
+void setSession(oz::Session* s) { std::lock_guard<std::mutex> l(g_sessionMutex); g_session = s; }
+void pickImage() { javaCall("pickImage", "()V"); }           // opens the system picker / handles a pending share; result arrives via nativeImagePicked
 } // namespace platform
 } // namespace om
 
@@ -103,7 +101,7 @@ JNIEXPORT void JNICALL Java_com_ozora_connect_OzoraConnectActivity_nativePeers(J
         jstring id = static_cast<jstring>(env->GetObjectArrayElement(ids, i));
         jstring nm = static_cast<jstring>(env->GetObjectArrayElement(names, i));
         // WifiP2pDevice status: 0 connected, 1 invited, 2 failed, 3 available, 4 unavailable
-        list.push_back({om::fromJava(env, id), om::fromJava(env, nm), st[i] == 4, st[i] == 1});
+        list.push_back({om::fromJava(env, id), om::fromJava(env, nm), st[i] == 4, st[i] == 1, st[i] == 0});
         env->DeleteLocalRef(id); env->DeleteLocalRef(nm);
     }
     env->ReleaseIntArrayElements(status, st, JNI_ABORT);
@@ -130,6 +128,18 @@ JNIEXPORT void JNICALL Java_com_ozora_connect_OzoraConnectActivity_nativeSelf(JN
     const std::string s = om::fromJava(env, name);
     std::lock_guard<std::mutex> l(om::g_mutex);
     if (!s.empty()) om::g_self = s;
+}
+
+// Java read the chosen/shared image fully into memory (its own ContentResolver stream) and hands us the raw file
+// bytes here; we just forward them into the reliable chat/image pipeline, same as the desktop file-dialog path.
+JNIEXPORT void JNICALL Java_com_ozora_connect_OzoraConnectActivity_nativeImagePicked(JNIEnv* env, jclass, jbyteArray data) {
+    if (!data) return;
+    std::lock_guard<std::mutex> l(om::g_sessionMutex);
+    if (!om::g_session) return;
+    const jsize n = env->GetArrayLength(data);
+    std::vector<uint8_t> bytes(static_cast<size_t>(n));
+    env->GetByteArrayRegion(data, 0, n, reinterpret_cast<jbyte*>(bytes.data()));
+    om::g_session->sendImage(std::move(bytes));
 }
 
 } // extern "C"

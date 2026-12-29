@@ -18,8 +18,13 @@ constexpr uint32_t MAGIC = 0x31435A4Fu;            // "OZC1"
 constexpr size_t HEADER = 12;
 constexpr size_t MAX_PACKET = 1400;                // stays under one Wi-Fi frame
 
-enum class Type : uint8_t { Hello = 1, HelloAck, Ping, Pong, Invite, Accept, Bye, Audio };
+enum class Type : uint8_t { Hello = 1, HelloAck, Ping, Pong, Invite, Accept, Bye, Audio, Chat, ImgMeta, ImgData, Ack };
 enum class Reason : uint8_t { Hangup = 0, Declined, Busy, NoAnswer, Cancelled };
+
+constexpr size_t MAX_CHAT_BYTES = 480;             // one bubble; longer text is sent as more than one message
+constexpr size_t IMG_CHUNK = MAX_PACKET - HEADER - 4;   // ImgData payload after its 4-byte image id
+constexpr size_t MAX_IMAGE_BYTES = 6 * 1024 * 1024;     // refuses a declared size above this (defends the receiver)
+constexpr int MAX_INFLIGHT_IMAGES = 4;
 
 struct Header { Type type; uint16_t seq; uint32_t call; };
 
@@ -36,7 +41,7 @@ inline size_t encode(uint8_t* out, const Header& h, const void* payload, size_t 
 }
 inline bool decode(const uint8_t* in, size_t len, Header& h) {
     if (len < HEADER || len > MAX_PACKET || get32(in) != MAGIC) return false;
-    if (in[4] < uint8_t(Type::Hello) || in[4] > uint8_t(Type::Audio)) return false;
+    if (in[4] < uint8_t(Type::Hello) || in[4] > uint8_t(Type::Ack)) return false;
     h.type = Type(in[4]); h.seq = get16(in + 6); h.call = get32(in + 8);
     return true;
 }

@@ -4,7 +4,7 @@
 #include "screens/Screens.h"
 
 namespace om {
-namespace { enum { ID_CALL = 1, ID_UNLINK, ID_ACCEPT, ID_DECLINE, ID_END, ID_MUTE, ID_SPEAKER }; constexpr float TAU = 6.2831853f; }
+namespace { enum { ID_CALL = 1, ID_UNLINK, ID_ACCEPT, ID_DECLINE, ID_END, ID_MUTE, ID_SPEAKER, ID_SAVE, ID_CHAT }; constexpr float TAU = 6.2831853f; }
 using oz::Call;
 
 void LinkScreen::update(float dt) {
@@ -51,6 +51,15 @@ void LinkScreen::draw() {
                         : s.state == Call::Offline ? "SYNCING" : s.state == Call::Ended ? "SIGNING OFF" : "LINKED";
     header(title, "DIRECT WI-FI  -  NO INTERNET");
 
+    // Small CHAT shortcut, corner-docked so it's reachable in every call state (idle, ringing, active).
+    {
+        const Rect chatBtn{v.w - v.safeR - 58, v.safeT + 10, 50, 42};
+        k.panel(p, chatBtn, gui.hovered(mk(ID_CHAT)) ? 0.85f : 0.3f, 0.5f);
+        p.spacedCenter(chatBtn.x + chatBtn.w / 2, chatBtn.y + 13, "CHAT", font::tiny, k.accent, 0.08f);
+        if (app.chatUnread > 0) k.bullet(p, chatBtn.x + chatBtn.w - 8, chatBtn.y + 7, true, 5);
+        gui.region(mk(ID_CHAT), chatBtn);
+    }
+
     const bool active = s.state == Call::Active;
     const float room = by - (v.safeT + 100) - (active ? 190 : 90);
     const float r = clampf(std::min(v.colW() * 0.36f, room * 0.34f), 56, 170);
@@ -58,7 +67,10 @@ void LinkScreen::draw() {
     reactor(cx, cy, r, s);
 
     float y = cy + r * 1.3f + 8;
-    p.shadowSpaced(cx - std::min(v.colW(), p.spacedWidth(s.peer, font::title, 0.12f)) / 2, y, p.ellipsize(s.peer.empty() ? "PEER PHONE" : s.peer, font::title, v.colW() * 0.8f), font::title, k.accent, 0.12f);
+    int saved = -1;
+    const Contact who = app.linkedContact(s, saved);
+    const std::string peerName = saved >= 0 ? who.name : s.peer;
+    p.shadowSpaced(cx - std::min(v.colW(), p.spacedWidth(peerName, font::title, 0.12f)) / 2, y, p.ellipsize(peerName.empty() ? "PEER PHONE" : peerName, font::title, v.colW() * 0.8f), font::title, k.accent, 0.12f);
     y += 36;
     if (active) {
         char t[16]; std::snprintf(t, sizeof t, "%02d:%02d", int(s.seconds) / 60, int(s.seconds) % 60);
@@ -91,6 +103,9 @@ void LinkScreen::draw() {
                             : s.state == Call::Ended ? s.note : "CHANNEL OPEN";
     p.spacedCenter(cx, y, sub, font::small, s.state == Call::Ended ? k.warn : k.A(0.62f), 0.2f);
 
+    if ((s.state == Call::Idle || s.state == Call::Ended) && !s.peer.empty())
+        button(mk(ID_SAVE), Rect{v.colX(), by - 68, v.colW(), 48}, saved >= 0 ? "RENAME DEVICE" : "SAVE DEVICE", false);
+
     if (s.state == Call::Incoming) {
         button(mk(ID_DECLINE), Rect{v.colX(), by, half, bh}, "DECLINE", false);
         button(mk(ID_ACCEPT), Rect{v.colX() + half + 16, by, half, bh}, "ACCEPT", true);
@@ -105,12 +120,14 @@ void LinkScreen::draw() {
 void LinkScreen::click(UiId id) {
     switch (kindOf(id)) {
         case ID_CALL: app.session->call(); break;
+        case ID_SAVE: { int i = -1; const Contact c = app.linkedContact(m_snap, i); app.pushState(std::make_unique<DeviceScreen>(app, i, c)); } break;
         case ID_UNLINK: app.unlink(); break;
         case ID_ACCEPT: app.session->accept(); break;
         case ID_DECLINE: app.session->decline(); break;
         case ID_END: app.session->hangup(); break;
         case ID_MUTE: app.session->setMuted(!m_snap.muted); break;
         case ID_SPEAKER: app.setSpeaker(!app.prefs.speaker); break;
+        case ID_CHAT: app.pushState(std::make_unique<ChatScreen>(app)); break;
     }
 }
 

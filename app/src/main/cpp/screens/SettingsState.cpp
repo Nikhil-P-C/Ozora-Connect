@@ -1,7 +1,7 @@
 #include "screens/Screens.h"
 
 namespace om {
-namespace { enum { ID_QUALITY = 1, ID_SPEAKER, ID_BACK }; }
+namespace { enum { ID_QUALITY = 1, ID_SPEAKER, ID_RANGE, ID_BACK }; }
 
 void SettingsState::draw() {
     Painter& p = app.painter; Look& k = app.look; View& v = app.view;
@@ -24,6 +24,7 @@ void SettingsState::draw() {
     y += 10;
     section("AUDIO");
     row(mk(ID_SPEAKER), "LOUDSPEAKER", "Start calls on the speaker", app.prefs.speaker);
+    row(mk(ID_RANGE), "PREFER RANGE", "Ask for 2.4 GHz when you start a link", app.prefs.range);
     button(mk(ID_BACK), Rect{v.colX(), v.h - v.safeB - 70, v.colW(), 52}, "BACK", true);
 }
 
@@ -31,6 +32,7 @@ void SettingsState::click(UiId id) {
     switch (kindOf(id)) {
         case ID_QUALITY: app.prefs.quality = int(indexOf(id)); app.savePrefs(); break;
         case ID_SPEAKER: app.setSpeaker(!app.prefs.speaker); break;
+        case ID_RANGE: app.prefs.range = !app.prefs.range; app.savePrefs(); break;
         case ID_BACK: app.popState(); break;
     }
 }

@@ -8,7 +8,7 @@
 
 namespace om {
 
-struct Peer { std::string id, name; bool busy = false, invited = false; };
+struct Peer { std::string id, name; bool busy = false, invited = false, joined = false; };
 
 struct LinkState {
     bool ready = true;                  // radio on and permissions granted
@@ -22,7 +22,7 @@ class Link {
 public:
     virtual ~Link() = default;
     virtual void scan() = 0;
-    virtual void connect(const std::string& id) = 0;
+    virtual void connect(const std::string& id, bool preferRange) = 0;   // preferRange: ask for 2.4 GHz
     virtual void disconnect() = 0;      // leaves the group / cancels an invitation
     virtual void update(float dt) { (void)dt; }
     virtual LinkState state() = 0;

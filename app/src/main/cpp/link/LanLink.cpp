@@ -34,7 +34,7 @@ public:
     ~LanLink() override { if (m_state.connected) send("BYE", m_other); close(m_sock); }
 
     void scan() override { m_state.scanning = true; m_beacon = 0; }
-    void connect(const std::string& id) override { m_other = id; m_state.connecting = true; send("REQ", id); }
+    void connect(const std::string& id, bool) override { m_other = id; m_state.connecting = true; send("REQ", id); }
     void disconnect() override {
         if (!m_other.empty()) send("BYE", m_other);
         m_state.connected = m_state.connecting = false; m_other.clear();
@@ -43,7 +43,7 @@ public:
     std::string selfName() override { return m_name; }
     std::vector<Peer> peers() override {
         std::vector<Peer> out;
-        for (auto& kv : m_peers) out.push_back({kv.first, kv.second.name, false, kv.first == m_other && m_state.connecting});
+        for (auto& kv : m_peers) out.push_back({kv.first, kv.second.name, false, kv.first == m_other && m_state.connecting, kv.first == m_other && m_state.connected});
         return out;
     }
     oz::SessionConfig sessionConfig() override {

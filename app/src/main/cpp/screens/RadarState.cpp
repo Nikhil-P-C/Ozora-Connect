@@ -3,12 +3,33 @@
 #include "screens/Screens.h"
 
 namespace om {
-namespace { enum { ID_PEER = 1, ID_SCAN, ID_SETTINGS, ID_CANCEL, ID_FIX }; constexpr float TAU = 6.2831853f; }
+namespace { enum { ID_PEER = 1, ID_SCAN, ID_SETTINGS, ID_CANCEL, ID_FIX, ID_NAME }; constexpr float TAU = 6.2831853f; }
+
+// saved phones first (in range or not), then everything else that was found
+void RadarState::buildRows() {
+    const std::vector<Contact> saved = app.contacts.all();
+    std::vector<Row> found;
+    std::vector<bool> used(saved.size(), false);
+    for (const Peer& peer : m_peers) {
+        int same = 0;
+        for (const Peer& o : m_peers) same += o.name == peer.name;
+        const int c = app.contacts.find("", peer.id, peer.name, same == 1);
+        const bool match = c >= 0 && c < int(saved.size()) && !used[size_t(c)];
+        if (match) used[size_t(c)] = true;
+        found.push_back({peer, match ? c : -1, true, match ? saved[size_t(c)].name : peer.name});
+    }
+    m_rows.clear();
+    for (const Row& r : found) if (r.contact >= 0) m_rows.push_back(r);
+    for (size_t i = 0; i < saved.size(); ++i)
+        if (!used[i]) m_rows.push_back({Peer{saved[i].address, saved[i].radio}, int(i), false, saved[i].name});
+    for (const Row& r : found) if (r.contact < 0) m_rows.push_back(r);
+}
 
 void RadarState::draw() {
     Painter& p = app.painter; Look& k = app.look; View& v = app.view;
     const LinkState ls = app.link->state();
     m_peers = app.link->peers();
+    buildRows();
     header("OZORA CONNECT", "OFFLINE VOICE LINK  -  1.28FF");
 
     const float bh = 52, by = v.h - v.safeB - bh - 18;
@@ -57,21 +78,27 @@ void RadarState::draw() {
     // ---- list ----
     const Rect area{v.colX(), y, v.colW(), std::max(0.0f, by - 14 - y)};
     const float rowH = 64;
-    m_scroll.setSizes(m_peers.size() * (rowH + 10), area.h);
+    m_scroll.setSizes(m_rows.size() * (rowH + 10), area.h);
     gui.scrollRegion(area, m_scroll);
     p.pushClip(area);
-    for (size_t i = 0; i < m_peers.size(); ++i) {
-        const Peer& peer = m_peers[i];
-        const UiId id = mk(ID_PEER, uint32_t(i));
+    for (size_t i = 0; i < m_rows.size(); ++i) {
+        const Row& row = m_rows[i];
+        const Peer& peer = row.peer;
+        const bool usable = row.nearby && !peer.busy && !ls.connecting;
+        const UiId id = mk(ID_PEER, uint32_t(i)), nameId = mk(ID_NAME, uint32_t(i));
         const Rect r{area.x, area.y + i * (rowH + 10) - m_scroll.offset, area.w, rowH};
+        const Rect edit{r.x + r.w - 68, r.y + 14, 56, rowH - 28};
         const bool hot = gui.hovered(id) || gui.pressed(id);
         k.panel(p, r, hot ? 0.9f : 0.25f, 0.55f);
-        p.fillRect(Rect{r.x, r.y, 3, r.h}, k.C(1));
-        k.bullet(p, r.x + 26, r.y + rowH / 2, !peer.busy, 6);
-        p.shadowText(r.x + 48, r.y + 14, peer.name.empty() ? "UNNAMED PHONE" : peer.name, font::row, k.accent, r.w - 140);
-        p.spaced(r.x + 48, r.y + 39, peer.invited ? "INVITED" : peer.busy ? "BUSY" : "READY", font::tiny, k.A(0.62f), 0.25f);
-        p.textRight(r.x + r.w - 16, r.y + 24, peer.invited ? "..." : "LINK >", font::small, peer.busy ? k.D(0.7f) : k.hot);
-        if (!peer.busy && !ls.connecting) gui.region(id, r);
+        p.fillRect(Rect{r.x, r.y, 3, r.h}, row.contact >= 0 ? k.hot : k.C(1));
+        k.bullet(p, r.x + 24, r.y + rowH / 2, row.nearby && !peer.busy, 6);
+        p.shadowText(r.x + 44, r.y + 14, row.title.empty() ? "UNNAMED PHONE" : row.title, font::row, row.nearby ? k.accent : k.A(0.55f), r.w - 190);
+        const std::string state = !row.nearby ? "OUT OF RANGE" : peer.invited ? "INVITED" : peer.busy ? "BUSY" : "READY";
+        p.spaced(r.x + 44, r.y + 39, row.contact >= 0 ? "SAVED - " + state : state, font::tiny, k.A(0.62f), 0.14f);
+        if (usable) { p.textRight(edit.x - 14, r.y + 24, "LINK >", font::small, k.hot); gui.region(id, r); }
+        k.panel(p, edit, gui.hovered(nameId) || gui.pressed(nameId) ? 0.9f : 0.35f, 0.4f);
+        p.textCenter(edit.x + edit.w / 2, edit.y + 10, row.contact >= 0 ? "EDIT" : "SAVE", font::small, k.accent);
+        gui.region(nameId, edit);                       // registered after the row, so it wins the tap
     }
     p.popClip();
 
@@ -84,7 +111,12 @@ void RadarState::draw() {
 
 void RadarState::click(UiId id) {
     switch (kindOf(id)) {
-        case ID_PEER: if (indexOf(id) < m_peers.size()) app.link->connect(m_peers[indexOf(id)].id); break;
+        case ID_PEER: if (indexOf(id) < m_rows.size()) app.link->connect(m_rows[indexOf(id)].peer.id, app.prefs.range); break;
+        case ID_NAME: if (indexOf(id) < m_rows.size()) {
+            const Row& row = m_rows[indexOf(id)];
+            Contact c{"", row.nearby ? row.peer.id : "", row.peer.name, row.contact >= 0 ? row.title : ""};
+            app.pushState(std::make_unique<DeviceScreen>(app, row.contact, c));
+        } break;
         case ID_SCAN: app.link->scan(); break;
         case ID_CANCEL: app.link->disconnect(); break;
         case ID_FIX: app.link->fixPermissions(); break;

@@ -45,9 +45,9 @@ set(FW_WITH_MIXER OFF CACHE BOOL "" FORCE)
 set(FW_WITH_IMAGE OFF CACHE BOOL "" FORCE)
 add_subdirectory(${FRAMEWORK_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw)
 
-set(SOURCES main.cpp ConnectApp.cpp net/Session.cpp
+set(SOURCES main.cpp ConnectApp.cpp net/Session.cpp image/Image.cpp
     ui/Painter.cpp ui/Look.cpp ui/Gui.cpp
-    screens/Screen.cpp screens/RadarState.cpp screens/LinkScreen.cpp screens/SettingsState.cpp)
+    screens/Screen.cpp screens/RadarState.cpp screens/LinkScreen.cpp screens/SettingsState.cpp screens/DeviceScreen.cpp screens/ChatScreen.cpp)
 
 if(ANDROID)
     add_library(main SHARED ${SOURCES} platform/Android.cpp audio/AAudioDevice.cpp)
@@ -61,7 +61,7 @@ else()
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/../assets $<TARGET_FILE_DIR:ozoraconnect>/assets)
 
     enable_testing()
-    add_executable(core_tests tests/core_tests.cpp net/Session.cpp)
+    add_executable(core_tests tests/core_tests.cpp net/Session.cpp image/Image.cpp)
     target_include_directories(core_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(core_tests PRIVATE opus pthread)
     add_test(NAME core COMMAND core_tests)
